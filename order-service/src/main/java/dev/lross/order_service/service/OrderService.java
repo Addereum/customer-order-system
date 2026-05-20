@@ -3,6 +3,7 @@ package dev.lross.order_service.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.lross.order_service.domain.*;
 import dev.lross.order_service.dto.OrderCreateDto;
+import dev.lross.order_service.dto.OrderListResponseDto; // Added clean import
 import dev.lross.order_service.dto.OrderPatchDto;
 import dev.lross.order_service.dto.OrderResponseDto;
 import dev.lross.order_service.repository.IdempotentRepository;
@@ -35,11 +36,21 @@ public class OrderService {
 
     @Transactional
     public OrderResponseDto createOrder(OrderCreateDto dto, String idempotencyKey) {
+        int currentPayloadHash = dto.hashCode();
+
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             var existingRequest = idempotentRepository.findById(idempotencyKey);
             if (existingRequest.isPresent()) {
+                IdempotentRequest cache = existingRequest.get();
+                
+                // Requirement check: same key + different payload = 409 Conflict
+                if (cache.getRequestHash() != currentPayloadHash) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, 
+                            "Idempotency conflict: A request with this key already exists with a different payload.");
+                }
+                
                 try {
-                    return objectMapper.readValue(existingRequest.get().getResponseBody(), OrderResponseDto.class);
+                    return objectMapper.readValue(cache.getResponseBody(), OrderResponseDto.class);
                 } catch (Exception e) {
                     throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read idempotency cache", e);
                 }
@@ -77,7 +88,7 @@ public class OrderService {
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             try {
                 String jsonResponse = objectMapper.writeValueAsString(responseDto);
-                idempotentRepository.save(new IdempotentRequest(idempotencyKey, jsonResponse));
+                idempotentRepository.save(new IdempotentRequest(idempotencyKey, currentPayloadHash, jsonResponse));
             } catch (Exception e) {
                 throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to write idempotency cache", e);
             }
@@ -87,17 +98,20 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
-    public List<OrderResponseDto> getAllOrders(OrderCategory category, Integer limit, Integer offset) {
-        int resolvedLimit = (limit != null) ? limit : 10;
+    public OrderListResponseDto getAllOrders(OrderCategory category, Integer limit, Integer offset) {
+        int resolvedLimit = (limit != null) ? limit : 20;
         int resolvedOffset = (offset != null) ? offset : 0;
         
         String categoryStr = (category != null) ? category.name() : null;
 
+        long total = orderRepository.countWithFilter(categoryStr);
         List<OrderEntity> entities = orderRepository.findWithFilterAndPaging(categoryStr, resolvedLimit, resolvedOffset);
 
-        return entities.stream()
+        List<OrderResponseDto> dtos = entities.stream()
                 .map(OrderResponseDto::fromEntity)
                 .toList();
+
+        return new OrderListResponseDto(dtos, total, resolvedLimit, resolvedOffset);
     }
 
     @Transactional

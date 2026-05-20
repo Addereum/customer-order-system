@@ -1,17 +1,59 @@
-version: '3.8'
-
 services:
+  # Database Service
   postgres-db:
     image: postgres:16-alpine
-    container_name: order_catalog_postgres
+    container_name: order-postgres-db
     environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: secretpassword
-      POSTGRES_DB: order_management
+      POSTGRES_DB: customer_orders
+      POSTGRES_USER: lross
+      POSTGRES_PASSWORD: secret_password_123
     ports:
       - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lross -d customer_orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - system-network
 
-volumes:
-  postgres_data:
+  # Product Catalog Microservice
+  catalog-service:
+    build:
+      context: ./catalog-service
+    container_name: catalog-service
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-db:5432/customer_orders
+      - SPRING_DATASOURCE_USERNAME=lross
+      - SPRING_DATASOURCE_PASSWORD=secret_password_123
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - system-network
+    restart: on-failure
+
+  # Customer Order Microservice
+  order-service:
+    build:
+      context: ./order-service
+    container_name: order-service
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-db:5432/customer_orders
+      - SPRING_DATASOURCE_USERNAME=lross
+      - SPRING_DATASOURCE_PASSWORD=secret_password_123
+      - CATALOG_SERVICE_URL=http://catalog-service:8081
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - system-network
+    restart: on-failure
+
+networks:
+  system-network:
+    driver: bridge

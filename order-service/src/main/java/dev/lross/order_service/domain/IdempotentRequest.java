@@ -14,6 +14,9 @@ public class IdempotentRequest {
     @Id
     private String key;
 
+    @Column(nullable = false)
+    private int requestHash; // NEW: Stores the hash code of the request payload
+
     @Column(columnDefinition = "TEXT", nullable = false)
     private String responseBody;
 
@@ -22,13 +25,17 @@ public class IdempotentRequest {
 
     public IdempotentRequest() {}
 
-    public IdempotentRequest(String key, String responseBody) {
+    public IdempotentRequest(String key, int requestHash, String responseBody) {
         this.key = key;
+        this.requestHash = requestHash;
         this.responseBody = responseBody;
     }
 
     public String getKey() { return key; }
     public void setKey(String key) { this.key = key; }
+
+    public int getRequestHash() { return requestHash; }
+    public void setRequestHash(int requestHash) { this.requestHash = requestHash; }
 
     public String getResponseBody() { return responseBody; }
     public void setResponseBody(String responseBody) { this.responseBody = responseBody; }

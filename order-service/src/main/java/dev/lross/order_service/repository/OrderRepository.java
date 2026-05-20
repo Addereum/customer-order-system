@@ -12,8 +12,6 @@ import java.util.UUID;
 @Repository
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 
-    // Ein natives Query für PostgreSQL, um LIMIT und OFFSET sauber zu nutzen.
-    // Wenn :category null ist, sorgt der COALESCE-Trick dafür, dass der Filter ignoriert wird.
     @Query(value = "SELECT * FROM orders WHERE (:category IS NULL OR category = :category) " +
                    "ORDER BY created_at DESC LIMIT :limit OFFSET :offset", 
            nativeQuery = true)
@@ -22,4 +20,8 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
             @Param("limit") int limit, 
             @Param("offset") int offset
     );
+
+    @Query(value = "SELECT COUNT(*) FROM orders WHERE (:category IS NULL OR category = :category)", 
+           nativeQuery = true)
+    long countWithFilter(@Param("category") String category);
 }
