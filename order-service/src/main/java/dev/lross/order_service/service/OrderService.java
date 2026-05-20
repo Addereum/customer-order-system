@@ -12,6 +12,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -56,31 +57,41 @@ public class OrderService {
         return OrderResponseDto.fromEntity(savedEntity);
     }
 
-    // NEU: Logik für Teil-Updates und Validierung der Statusänderungen
+    // NEU: Holt die Bestellungen passend zu den Query-Parametern aus der DB
+    @Transactional(readOnly = true)
+    public List<OrderResponseDto> getAllOrders(OrderCategory category, Integer limit, Integer offset) {
+        int resolvedLimit = (limit != null) ? limit : 10;
+        int resolvedOffset = (offset != null) ? offset : 0;
+        
+        String categoryStr = (category != null) ? category.name() : null;
+
+        List<OrderEntity> entities = orderRepository.findWithFilterAndPaging(categoryStr, resolvedLimit, resolvedOffset);
+
+        return entities.stream()
+                .map(OrderResponseDto::fromEntity)
+                .toList();
+    }
+
     @Transactional
     public OrderResponseDto patchOrder(UUID id, OrderPatchDto patchDto) {
         OrderEntity entity = orderRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bestellung nicht gefunden"));
 
-        // Regel 1: Wenn CONFIRMED, darf gar nichts mehr geändert werden
         if (entity.getState() == OrderState.CONFIRMED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bestellung ist bereits CONFIRMED und eingefroren.");
         }
 
-        // Regel 2: Wenn SUBMITTED, darf NUR der Status geändert werden
         if (entity.getState() == OrderState.SUBMITTED) {
             if (patchDto.orderItems() != null || patchDto.paymentMethod() != null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Inhalt eingefroren: Wenn SUBMITTED, darf nur noch der Status geändert werden.");
             }
         }
 
-        // Regel 3: Statusübergang validieren
         if (patchDto.state() != null && patchDto.state() != entity.getState()) {
             validateStateTransition(entity.getState(), patchDto.state());
             entity.setState(patchDto.state());
         }
 
-        // Regel 4: Positionen updaten (inkl. Katalog-Check)
         if (patchDto.orderItems() != null) {
             patchDto.orderItems().forEach(item -> validateProductWithCatalog(item.productOfferingId()));
             
@@ -91,7 +102,6 @@ public class OrderService {
             entity.getOrderItems().addAll(newItems);
         }
 
-        // Regel 5: Bezahlmethode updaten
         if (patchDto.paymentMethod() != null) {
             if (patchDto.paymentMethod().type() == PaymentType.DIRECT_DEBIT && 
                 (patchDto.paymentMethod().iban() == null || patchDto.paymentMethod().iban().isBlank())) {
@@ -108,7 +118,6 @@ public class OrderService {
         return OrderResponseDto.fromEntity(savedEntity);
     }
 
-    // NEU: Die explizite State-Machine-Prüfung
     private void validateStateTransition(OrderState oldState, OrderState newState) {
         boolean isValid = switch (oldState) {
             case DRAFT -> newState == OrderState.PREVIEW;
