@@ -1,6 +1,7 @@
 package dev.lross.order_service.controller;
 
 import dev.lross.order_service.dto.OrderCreateDto;
+import dev.lross.order_service.dto.OrderPatchDto;
 import dev.lross.order_service.dto.OrderResponseDto;
 import dev.lross.order_service.service.OrderService;
 import jakarta.validation.Valid;
@@ -32,6 +33,15 @@ public class OrderController {
     @GetMapping("/{id}")
     public ResponseEntity<OrderResponseDto> getOrderById(@PathVariable UUID id) {
         OrderResponseDto response = orderService.getOrderById(id);
+        return ResponseEntity.ok(response);
+    }
+
+    @PatchMapping("/{id}")
+    public ResponseEntity<OrderResponseDto> patchOrder(
+            @PathVariable UUID id,
+            @RequestBody OrderPatchDto patchDto) {
+        
+        OrderResponseDto response = orderService.patchOrder(id, patchDto);
         return ResponseEntity.ok(response);
     }
 }
