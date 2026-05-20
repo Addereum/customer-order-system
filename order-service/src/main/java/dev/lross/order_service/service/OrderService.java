@@ -1,22 +1,30 @@
 package dev.lross.order_service.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.lross.order_service.domain.*;
-import dev.lross.order_service.dto.OrderCreateDto;
-import dev.lross.order_service.dto.OrderListResponseDto; // Added clean import
-import dev.lross.order_service.dto.OrderPatchDto;
-import dev.lross.order_service.dto.OrderResponseDto;
-import dev.lross.order_service.repository.IdempotentRepository;
-import dev.lross.order_service.repository.OrderRepository;
+import java.util.List;
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ResponseStatusException;
-import reactor.core.publisher.Mono;
 
-import java.util.List;
-import java.util.UUID;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import dev.lross.order_service.domain.IdempotentRequest;
+import dev.lross.order_service.domain.OrderCategory;
+import dev.lross.order_service.domain.OrderEntity;
+import dev.lross.order_service.domain.OrderItem;
+import dev.lross.order_service.domain.OrderState;
+import dev.lross.order_service.domain.PaymentMethod;
+import dev.lross.order_service.domain.PaymentType;
+import dev.lross.order_service.dto.OrderCreateDto;
+import dev.lross.order_service.dto.OrderListResponseDto;
+import dev.lross.order_service.dto.OrderPatchDto;
+import dev.lross.order_service.dto.OrderResponseDto;
+import dev.lross.order_service.repository.IdempotentRepository;
+import dev.lross.order_service.repository.OrderRepository;
+import reactor.core.publisher.Mono;
 
 @Service
 public class OrderService {

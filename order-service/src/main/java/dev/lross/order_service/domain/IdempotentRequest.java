@@ -15,7 +15,7 @@ public class IdempotentRequest {
     private String key;
 
     @Column(nullable = false)
-    private int requestHash; // NEW: Stores the hash code of the request payload
+    private int requestHash; // Stores the hash code of the request payload
 
     @Column(columnDefinition = "TEXT", nullable = false)
     private String responseBody;

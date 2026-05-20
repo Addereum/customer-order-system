@@ -20,13 +20,13 @@ public record OrderResponseDto(
     OffsetDateTime createdAt,
     OffsetDateTime updatedAt
 ) {
-    // Hilfs-Records für die verschachtelte JSON-Struktur
+    // Helper-Records for nested JSON-Strukturen
     public record CustomerResponse(String id) {}
     public record SiteResponse(String id) {}
     public record OrderItemResponse(String productOfferingId, Integer quantity) {}
     public record PaymentMethodResponse(PaymentType type, String iban) {}
 
-    // Statische Mapping-Methode: Verwandelt die Datenbank-Entität in das saubere JSON-DTO
+    // Static factory method to convert from OrderEntity to OrderResponseDto
     public static OrderResponseDto fromEntity(OrderEntity entity) {
         var items = entity.getOrderItems().stream()
                 .map(i -> new OrderItemResponse(i.getProductOfferingId(), i.getQuantity()))
