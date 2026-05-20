@@ -1,9 +1,11 @@
 package dev.lross.order_service.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.lross.order_service.domain.*;
 import dev.lross.order_service.dto.OrderCreateDto;
 import dev.lross.order_service.dto.OrderPatchDto;
 import dev.lross.order_service.dto.OrderResponseDto;
+import dev.lross.order_service.repository.IdempotentRepository;
 import dev.lross.order_service.repository.OrderRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -20,17 +22,33 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final WebClient catalogWebClient;
+    private final IdempotentRepository idempotentRepository;
+    private final ObjectMapper objectMapper;
 
-    public OrderService(OrderRepository orderRepository, WebClient catalogWebClient) {
+    public OrderService(OrderRepository orderRepository, WebClient catalogWebClient, 
+                        IdempotentRepository idempotentRepository, ObjectMapper objectMapper) {
         this.orderRepository = orderRepository;
         this.catalogWebClient = catalogWebClient;
+        this.idempotentRepository = idempotentRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
     public OrderResponseDto createOrder(OrderCreateDto dto, String idempotencyKey) {
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existingRequest = idempotentRepository.findById(idempotencyKey);
+            if (existingRequest.isPresent()) {
+                try {
+                    return objectMapper.readValue(existingRequest.get().getResponseBody(), OrderResponseDto.class);
+                } catch (Exception e) {
+                    throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read idempotency cache", e);
+                }
+            }
+        }
+
         if (dto.paymentMethod().type() == PaymentType.DIRECT_DEBIT && 
             (dto.paymentMethod().iban() == null || dto.paymentMethod().iban().isBlank())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IBAN ist erforderlich für Lastschrift (DIRECT_DEBIT)");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IBAN is required for DIRECT_DEBIT payment method");
         }
 
         dto.orderItems().forEach(item -> validateProductWithCatalog(item.productOfferingId()));
@@ -54,10 +72,20 @@ public class OrderService {
         entity.setOrderItems(items);
 
         OrderEntity savedEntity = orderRepository.saveAndFlush(entity);
-        return OrderResponseDto.fromEntity(savedEntity);
+        OrderResponseDto responseDto = OrderResponseDto.fromEntity(savedEntity);
+
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            try {
+                String jsonResponse = objectMapper.writeValueAsString(responseDto);
+                idempotentRepository.save(new IdempotentRequest(idempotencyKey, jsonResponse));
+            } catch (Exception e) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to write idempotency cache", e);
+            }
+        }
+
+        return responseDto;
     }
 
-    // NEU: Holt die Bestellungen passend zu den Query-Parametern aus der DB
     @Transactional(readOnly = true)
     public List<OrderResponseDto> getAllOrders(OrderCategory category, Integer limit, Integer offset) {
         int resolvedLimit = (limit != null) ? limit : 10;
@@ -75,15 +103,15 @@ public class OrderService {
     @Transactional
     public OrderResponseDto patchOrder(UUID id, OrderPatchDto patchDto) {
         OrderEntity entity = orderRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bestellung nicht gefunden"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
         if (entity.getState() == OrderState.CONFIRMED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bestellung ist bereits CONFIRMED und eingefroren.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order is already CONFIRMED and frozen");
         }
 
         if (entity.getState() == OrderState.SUBMITTED) {
             if (patchDto.orderItems() != null || patchDto.paymentMethod() != null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Inhalt eingefroren: Wenn SUBMITTED, darf nur noch der Status geändert werden.");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Content frozen: Only state transitions are allowed when SUBMITTED");
             }
         }
 
@@ -105,7 +133,7 @@ public class OrderService {
         if (patchDto.paymentMethod() != null) {
             if (patchDto.paymentMethod().type() == PaymentType.DIRECT_DEBIT && 
                 (patchDto.paymentMethod().iban() == null || patchDto.paymentMethod().iban().isBlank())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IBAN ist erforderlich für Lastschrift (DIRECT_DEBIT)");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IBAN is required for DIRECT_DEBIT payment method");
             }
             
             entity.getPaymentMethod().setType(patchDto.paymentMethod().type());
@@ -128,7 +156,7 @@ public class OrderService {
 
         if (!isValid) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, 
-                    "Ungültiger Statusübergang von " + oldState + " zu " + newState);
+                    "Invalid state transition from " + oldState + " to " + newState);
         }
     }
 
@@ -138,22 +166,22 @@ public class OrderService {
                     .uri("/product-offerings/{id}", productOfferingId)
                     .retrieve()
                     .onStatus(status -> status.equals(HttpStatus.NOT_FOUND), response -> 
-                        Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ungültige Produkt-ID: " + productOfferingId)))
+                        Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid product offering ID: " + productOfferingId)))
                     .onStatus(status -> status.is5xxServerError(), response ->
-                        Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Katalog-Service meldet internen Fehler")))
+                        Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Catalog service returned an internal error")))
                     .toBodilessEntity()
                     .block();
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Katalog-Service ist aktuell nicht erreichbar", e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Catalog service is currently unavailable", e);
         }
     }
 
     @Transactional(readOnly = true)
     public OrderResponseDto getOrderById(UUID id) {
         OrderEntity entity = orderRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bestellung nicht gefunden"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
         return OrderResponseDto.fromEntity(entity);
     }
 }
