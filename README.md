@@ -64,3 +64,50 @@ Once the stack transitions into a healthy execution state, the following interfa
 - **PostgreSQL Database Engine**: `localhost:5432`
 
 > **Note:** The system leverages Docker's internal DNS bridge network, allowing containers to locate each other automatically using service names instead of relying on hardcoded host bindings.
+
+## Documentation & API Testing
+
+The system exposes REST controllers to interact with the customer orders and product catalog. Below is a brief overview and example `curl` commands to easily test the primary endpoints.
+
+### Controllers
+
+- **`CustomerOrderController`** (`/customer-orders`): Manages the full lifecycle of customer orders. Handles creating, reading, updating via JSON Merge Patch, and listing orders with pagination.
+- **`ProductCatalogController`** (`/product-offerings`): Provides read-only endpoints to fetch available products and validate items during order creation.
+
+### Example `curl` Commands
+
+**1. Create a new Customer Order (DRAFT)**
+
+```bash
+curl -X POST http://localhost:8080/customer-orders \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: req-12345" \
+  -d '{
+    "customerId": "cust-001",
+    "orderItems": [
+      { "productId": "prod-1", "quantity": 2 }
+    ]
+  }'
+```
+
+**2. Get an Order by ID**
+
+```bash
+curl -X GET http://localhost:8080/customer-orders/1
+```
+
+**3. Update an Order State (PATCH)**
+
+```bash
+curl -X PATCH http://localhost:8080/customer-orders/1 \
+  -H "Content-Type: application/merge-patch+json" \
+  -d '{
+    "state": "PREVIEW"
+  }'
+```
+
+**4. List all Customer Orders (Paginated)**
+
+```bash
+curl -X GET "http://localhost:8080/customer-orders?limit=10&offset=0"
+```
